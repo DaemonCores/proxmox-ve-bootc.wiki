@@ -1,10 +1,9 @@
 # KERNEL + NVIDIA PVE-host migration plan (xanmod multi-arch CI + host driver)
 
-Status: PLAN awaiting GO (lead 30/10: the plan, including the kernel
-strategy complement, must be validated before ANY further kernel/nvidia
-implementation). Non-risky drafting (docs + patch manifest + lib +
-workflow skeletons) is committed; the build has never been run and the
-host/GPU/VM paths are PENDING, GO-gated.
+Status: the plan was validated and the kernel-pve lane is now built and
+published in THIS repository (owner GO 03/11; the split R-804 moved the lane
+here from DaemonCores-VE — see the "post-split lane record" below). The
+remaining host/GPU/VM paths stay PENDING, GO-gated.
 
 ## 0. Verification — is the kernel the CI/debian-bootc blocker?
 
@@ -186,3 +185,96 @@ Steps, each with its own gate:
 - [ ] K-08 backport to debian-bootc: same helper/patch lib, transverse
  variant packages (low porting cost) — after the PVE lane validates.
 - [ ] K-09 state master updated.
+## Post-split lane record (moved from the DaemonCores-VE wiki — R-804, the lane builds here)
+
+### 2026-11-04 — arm64 v3d build breakage turned off
+
+- Run 41744189386 (a9b3480 relaunch): the amd64 lane fully green (4
+  linux-image debs x64v1..v4-xanmod1, publish success) but the three arm64
+  kernel-pve jobs (armv8.0, armv8.2-lse, armv9-sve2) failed identically:
+  `drivers/gpu/drm/v3d/v3d_submit.c:277-286` in the proxmox pve-kernel
+  ubuntu-kernel 7.0.14 submodule references `v3d_pm_runtime_get` /
+  `v3d_stats_get` implicitly and struct `v3d_job` without `has_pm_ref` /
+  `client_stats` / `global_stats` — the sibling v3d objects compile, only
+  `v3d_submit.o` breaks (the tree's v3d driver is in an inconsistent state;
+  no shared patch touches drivers/gpu/drm/v3d).
+- Fix `9b29c21`: the lane sur-ride file (`kernel-pve/kconfig/sur-rides.cfg`)
+  carries `# CONFIG_DRM_V3D is not set` — GPU doctrine: the PVE kernel debs
+  never compile GPU drivers, GPU comes from the debian-bootc APT repo.
+
+### 2026-11-03 16:4x — rolling anchor cut fix
+
+- The kernel-pve rolling-version resolution used `cut -d' - '` on the
+  `apt-cache search` output — GNU cut rejects the multi-character
+  delimiter, so every x64v1..v4 build fell back to a reused .deb (and the
+  run went red). Fixed by taking the first whitespace field instead
+  (`awk`), same sed/sort pipeline. Commit `70d3f4c`+fix; evidence: run
+  41636046265 job kernel-pve-x64v4 `cut: the delimiter must be a single
+  character` at the anchor resolution step.
+
+### 2026-11-03 14:05 — the lane consumes the engine export
+
+- `654c8fb`: the shared set arrives from the DaemonCores-CI
+  build-deb/kernel-shared checkout (CI_KERNEL_SHARED) — no DC_DATA_REF, no
+  dc_data_fetch, no raw dist fetch. Rolling PVE anchor (newest
+  proxmox-kernel-<kernel>-pve of the repo); series resolved by the REAL
+  kernel version on the packaged tree; kernel-pve/kconfig/ restored
+  lane-local. CI side: DaemonCores-CI `128d4d0`, debian-bootc `35f4d6d`
+  (no carbon copy on the bootc lane either).
+
+### 2026-10-30 — first real build (artifacts-only, no install/reboot)
+
+- Podman container on the PVE host, debs in a scratch dir (never the
+  repos), cpuset 8-15 (CPU only), dedicated podman store. The run surfaced
+  five real defects, all fixed and pushed: the shared `kernel_pve_prepare`
+  dropped the git linkage `make deb-pkg` requires and never committed the
+  patch set; the version resolution grabbed `Installed: (none)` instead of
+  Candidate; the kconfig fragments lacked trailing newlines; the native
+  patch set had diverged from the reviewed list; and the entry's build deps
+  omitted `debhelper libdw-dev` and later `gawk`.
+- The `make deb-pkg` SOURCE package path is structurally broken for the PVE
+  mode (mkdebian regenerates `debian/` after the pre-build commit and
+  dpkg-source refuses its own diff): the entry builds with `bindeb-pkg`
+  (same binary deb set) — `deb-pkg` source package remains an open item if
+  a linux-source deb is ever needed.
+- Lanes also retired the invalid `\{` string escape in jq/`yq` filters
+  (real jq + the Debian yq both reject it), fixed in the CI's
+  `kernel_helpers.sh` and `expand.jq`.
+
+### 2026-11-01 — packaging fallback and DEB_ARCH
+
+- Patch `0014-mm-vmscan-swappiness` needs `fuzz: 2` on the pinned tree
+  (dry-run of all 20 manifest patches: only this one needs fuzz).
+- `KERNEL_DATA_DIR` was never set in the kernel-pve build (`unbound
+  variable`); it is now derived from the repo root with an existence guard.
+- objtool `klp-checksum.c` of the pinned Ubuntu tree does not compile when
+  libxxhash headers exist; the build passes `ARCH_HAS_KLP=n` (via the CI
+  `KERNEL_MAKE_ARGS`) unless the merged config sets `CONFIG_KLP_BUILD=y`.
+- The packaging clone now walks back to the newest pve-kernel commit whose
+  submodule pins are fetchable; `DEB_ARCH` is derived from `KERNEL_ARCH`
+  (was previously unset).
+- Silent abort when resolving the kernel version: `apt-cache` takes a
+  SIGPIPE inside an `awk ... exit` pipeline under `-e -o pipefail` and
+  aborts the assignment silently; the awk now reads the whole input
+  (`!s` guard) and `KERNEL_VERSION=7.0.14-26` resolves.
+- `proxmox-kernel-helper`: arm64 index stops at 9.2.0 while amd64 has
+  9.2.1 — the six deletion-only patches are now empty `<path>.delete`
+  markers, applied to both 9.2.0 and 9.2.1 (rc=0 each).
+
+### THP arbitration trail (2026-11-02 → 11-03, closed)
+
+- 11-02: `reboot_timeout: 300` added to the boot tests (estimate, template
+  default, to be calibrated on a real run).
+- 11-03 12:30: patch-parity reference mode — the lane consumed the shared
+  `kernel/patches-shared.yml` + `kernel/kconfig-shared/*` by PINNED commit
+  (`DC_DATA_REF`) + sha256 checks; local kconfig copies deleted.
+- 11-03 12:55 (owner re-arbitration, superseded above): the shared kernel
+  set moves to the BUILD ENGINE — DaemonCores-CI build-deb/kernel-shared,
+  exported as `CI_KERNEL_SHARED`; NO dist fetch of a sibling production
+  repo anymore; rolling PVE anchor (no pin); lane-local sur-rides restored.
+- 11-03 13:05 (definitive, supersedes the THP rows above): THP default =
+  ALWAYS on both lanes; the never profile is a DERIVED IMAGE choice with
+  thin twins per flavour; the kernel lane sur-ride tree becomes OPTIONAL.
+  Post-split (R-804) the final shape is: the VANILLA images bake
+  `transparent_hugepage=never` (one compiled kernel, produced here once)
+  and the fork ships thin `-thpalways` twins that remove the karg.

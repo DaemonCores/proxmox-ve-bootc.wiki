@@ -15,6 +15,7 @@ DaemonCores-VE is a downstream operating-system image, not a fork of the Debian 
 | Debian | `debian:trixie` through `debian-bootc` | Userspace and Debian package ecosystem. |
 | bootc base | `ghcr.io/daemoncores/debian-bootc:latest` | OSTree layout, boot stack, update mechanism, first-boot setup, and installer contract. |
 | Proxmox layer | This repository | Proxmox VE, host packages, default policy, and runtime integration. |
+| Fork layer | `DaemonCores-VE` | Builds FROM this image; adds `pve-manager +dcve2`, the `ifupdown2 +bootc5` autoconf overlay, the `dc-*` host tools, `pvect-ostree`/`compose2bootc` and the THP `-thpalways` twins ([fork architecture](https://github.com/DaemonCores/DaemonCores-VE/wiki/Design#the-fork-image-layer)). |
 
 The final image retains the base image's bootc and OSTree labels and replaces the normal Debian kernel with `proxmox-default-kernel`.
 
@@ -26,7 +27,13 @@ The `Containerfile` performs three main phases:
 2. verify the DaemonCores-VE and Proxmox repository keys, install Proxmox and project packages, then remove non-Proxmox kernels;
 3. copy host defaults, enable required services through image-safe symlinks, and remove build-only configuration.
 
-The image includes `proxmox-ve`, `postfix`, `open-iscsi`, `chrony`, `ksmtuned`, `dnsmasq`, `proxmox-firewall`, and the DaemonCores packages described in the repository README.
+The image includes `proxmox-ve`, `postfix`, `open-iscsi`, `chrony`, `ksmtuned`, `dnsmasq`, `proxmox-firewall`.
+
+The fork layer lives in [DaemonCores-VE](https://github.com/DaemonCores/DaemonCores-VE/wiki/Design)
+(see [The fork image layer](https://github.com/DaemonCores/DaemonCores-VE/wiki/Design#the-fork-image-layer)):
+it builds FROM this repository's image and carries its own packages (`pve-manager +dcve2`,
+`ifupdown2 +bootc5`, `pvect-ostree`, `compose2bootc`, the `dc-*` host tools) — no fork
+content is described or shipped here.
 
 ## Package pipeline
 
@@ -74,27 +81,11 @@ The repacked `qemu-server` and `pve-manager` packages align backend and UI defau
 
 The `libtemplate-perl` repack handles files whose mtime is zero in an OSTree deployment. The `pve-manager` repack also carries the project subscription-status behaviour. Both are checked against the installed files and the running web interface.
 
-### Memory and storage
-
-`dc-zramctl` manages zram swap. `dc-config-zfs` is opt-in and can place the pmxcfs database on a configured ZFS dataset so host configuration is not tied to the operating-system disk.
+### Storage
 
 The installer uses a Btrfs pool for system state and can preserve the `var` subvolume during a compatible reinstall. ZFS data disks are outside that installer-managed layout.
 
 The `libpve-storage-perl` repack mounts every zpool created through the Proxmox API or web interface under `/mnt/<pool>` and aligns the zfspool path fallback, because `/` is a read-only OSTree root and the upstream root-level default mountpoint (`/pool`) cannot be used on a bootc image. Existing externally created pools are unaffected: their `storage.cfg` entries already declare the effective mountpoint.
-
-### Firewall
-
-`dc-firewall-seed` waits for pmxcfs, then copies the packaged cluster and node firewall templates into `/etc/pve`. The templates cannot be placed directly at that path in the image because `/etc/pve` becomes a FUSE mount.
-
-### Hardware control
-
-`fanctl` and `powerctl` detect available control backends and read configuration from `/etc/fanctl/` and `/etc/powerctl/`. Their safe operation depends on hardware detection, valid sensor data, and reviewed configuration. Unsupported write paths must remain disabled.
-
-### Immutable container workloads
-
-`pvect-ostree` deploys bootc/OCI content through OSTree and composefs for use as an unprivileged Proxmox container root. `compose2bootc` converts Compose service definitions into a bootc image whose services run as Podman Quadlets.
-
-Every container volume is a standard PVE volume allocated through the storage API, never a host bind directory: the rootfs is `SSD-600G-VM-DISKS:<vmid>/subvol-<vmid>-disk-0` (rootdir, deliberate); the writable layers (`mp0=/etc`, `mp1=/var`, `mp2=/usr/lib/bootc`) are rootdir volumes on the same storage (`pvect-ostree migrate` moves legacy binds, gated on a GO for production vmids). The per-CT composefs sysroot lives inside the rootfs volume under `pvect-ostree/sysroot` and is jetable: `publish`/re-deploy rebuilds it. Seed templates are published to `local-btrfs:vztmpl/<stack>.tar.gz` through the storage API. The legacy `pvect-ostree` plugin storage (`ostree`) is retired (`pvect-ostree retire`); the plugin type stays installed only for migration reads.
 
 ## Validation
 
