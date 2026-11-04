@@ -2,8 +2,8 @@
 
 Long-form architecture reference of the image (formerly `docs/architecture.md`,
 now living in this wiki as the single source of truth). The plan documents
-are wiki pages ([Ci catch-up plan](ci-catchup-plan), [Compose LXC proposal](compose-lxc-proposal),
-[Variant A plan](compose-variant-a-plan), [Kernel nvidia PVE host plan](kernel-nvidia-pve-host-plan)),
+are wiki pages ([Ci catch-up plan](https://github.com/DaemonCores/DaemonCores-VE/wiki/ci-catchup-plan), [Compose LXC proposal](https://github.com/DaemonCores/DaemonCores-VE/wiki/compose-lxc-proposal),
+[Variant A plan](https://github.com/DaemonCores/DaemonCores-VE/wiki/compose-variant-a-plan), [Kernel nvidia PVE host plan](kernel-nvidia-pve-host-plan)),
 reachable through the repository `docs -> ../DaemonCores-VE.wiki` symlink.
 
 ## Layer model
